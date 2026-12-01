@@ -5,6 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   apk:
     runs-on: ubuntu-24.04
@@ -73,11 +77,32 @@ jobs:
       - name: APK debug
         working-directory: ${{ env.ANDROID_DIR }}
         run: |
-          for i in 1 2 3; do
-            gradle :app:assembleDebug --no-daemon --stacktrace && exit 0
-            sleep $((i * 30))
-          done
-          exit 1
+          set -o pipefail
+          # Jedno ponowienie (na wypadek błędu sieci przy pobieraniu zależności).
+          # Błąd kompilacji powtórzy się, więc nie czekamy kilku minut na ten sam wynik.
+          gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log \
+            || { sleep 20; gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log; }
+
+      - name: Testy jednostkowe
+        working-directory: ${{ env.ANDROID_DIR }}
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee test.log
+
+      - name: Podsumowanie błędów
+        if: failure()
+        working-directory: ${{ env.ANDROID_DIR }}
+        run: |
+          {
+            echo '### Błędy kompilacji (build.log)'
+            echo '```'
+            grep -E '^e: |error:|FAILED|What went wrong' -A2 build.log 2>/dev/null | head -80 || true
+            echo '```'
+            echo '### Błędy testów (test.log)'
+            echo '```'
+            grep -E 'FAILED|What went wrong|^e: ' -A2 test.log 2>/dev/null | head -60 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Wyniki — APK
         if: always()
@@ -87,10 +112,14 @@ jobs:
           path: ${{ env.ANDROID_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
 
-      - name: Wyniki — raporty błędów
+      - name: Wyniki — raporty i logi
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: winkwink-reports
-          path: ${{ env.ANDROID_DIR }}/app/build/reports/**
+          path: |
+            ${{ env.ANDROID_DIR }}/app/build/reports/**
+            ${{ env.ANDROID_DIR }}/app/build/test-results/**
+            ${{ env.ANDROID_DIR }}/build.log
+            ${{ env.ANDROID_DIR }}/test.log
           if-no-files-found: ignore
