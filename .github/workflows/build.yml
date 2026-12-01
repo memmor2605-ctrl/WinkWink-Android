@@ -1,0 +1,66 @@
+name: Build WinkWink APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      WINKWINK_API_BASE_URL: ${{ vars.WINKWINK_API_BASE_URL || 'https://winkwink-api.onrender.com' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Znajdź katalog android
+        run: |
+          set -e
+          SETTINGS=$(find . -type f -name settings.gradle.kts -path '*/android/*' -not -path '*/node_modules/*' | head -n 1)
+          [ -n "$SETTINGS" ] || { echo "Nie znaleziono android/settings.gradle.kts"; exit 1; }
+          echo "ANDROID_DIR=$(cd "$(dirname "$SETTINGS")" && pwd)" >> "$GITHUB_ENV"
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Android SDK
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: APK debug
+        working-directory: ${{ env.ANDROID_DIR }}
+        run: |
+          for i in 1 2 3; do
+            gradle :app:assembleDebug --no-daemon --stacktrace && exit 0
+            sleep $((i * 30))
+          done
+          exit 1
+
+      - name: Wyniki — APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winkwink-debug-apk
+          path: ${{ env.ANDROID_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+
+      - name: Wyniki — raporty błędów
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winkwink-reports
+          path: ${{ env.ANDROID_DIR }}/app/build/reports/**
+          if-no-files-found: ignore
