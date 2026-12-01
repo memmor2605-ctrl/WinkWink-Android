@@ -16,6 +16,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Rozpakuj archiwa ZIP (jeśli projekt jest spakowany)
+        run: |
+          found() {
+            find . -type f -name settings.gradle.kts -not -path '*/backend/*' -not -path './.git/*' | while read -r f; do
+              d=$(dirname "$f")
+              if [ -f "$d/app/build.gradle.kts" ]; then echo "$d"; break; fi
+            done
+          }
+          for round in 1 2 3; do
+            [ -n "$(found)" ] && break
+            ZIPS=$(find . -type f -name '*.zip' -not -path './.git/*' | head -20)
+            [ -z "$ZIPS" ] && break
+            for z in $ZIPS; do
+              out="_unz/$(echo "$z" | tr '/.' '__')"
+              mkdir -p "$out"
+              unzip -q -o "$z" -d "$out" || true
+              rm -f "$z"
+            done
+          done
+          true
+
       - name: Znajdź projekt Android
         run: |
           set -e
@@ -26,7 +47,7 @@ jobs:
           done < <(find . -type f -name settings.gradle.kts -not -path '*/backend/*' -not -path './.git/*')
           if [ -z "$ANDROID_DIR" ]; then
             echo "Nie znaleziono projektu Android (settings.gradle.kts + app/build.gradle.kts). Zawartość repo:"
-            find . -maxdepth 3 -not -path './.git/*' | head -50
+            find . -maxdepth 4 -not -path './.git/*' | head -60
             exit 1
           fi
           echo "Katalog projektu: $ANDROID_DIR"
