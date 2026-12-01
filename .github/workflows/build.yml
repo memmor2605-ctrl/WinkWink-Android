@@ -72,4 +72,4 @@ jobs:
         with:
           name: winkwink-reports
           path: ${{ env.ANDROID_DIR }}/app/build/reports/**
-          if-no-files-foun
+          if-no-files-found: ignore
